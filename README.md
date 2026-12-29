@@ -6,7 +6,7 @@ apps in any organization can call it. It must never hold secrets or app code.
 | Workflow | What it does |
 |---|---|
 | `check.yml` | Lint, typecheck, test. Reads no secrets. |
-| `android-release.yml` | Builds with the app's Fastlane lane and uploads to Google Play |
+| `android-release.yml` | Builds with the app's Fastlane lane and uploads to Google Play or Firebase App Distribution |
 | `ios-release.yml` | Builds with the app's Fastlane lane and uploads to App Store Connect |
 
 ## Add it to an app
@@ -32,11 +32,18 @@ Secrets live in each app repo, with the same names everywhere.
 | `ANDROID_KEYSTORE_BASE64` | `base64 -i upload.jks \| gh secret set ANDROID_KEYSTORE_BASE64` |
 | `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | `gh secret set NAME` |
 | `PLAY_CONSOLE_JSON_BASE64` | Base64 of the Google Play service account JSON |
+| `FIREBASE_SERVICE_ACCOUNT_BASE64` | Base64 of a service account JSON with the Firebase App Distribution Admin role. Only for `destination: firebase` |
 | `IOS_CERTIFICATES_P12_BASE64`, `IOS_CERTIFICATES_PASSWORD` | Keychain Access: export the Apple Distribution certificate (and Apple Development for automatic signing) with its private key as one `.p12` |
 | `APP_STORE_CONNECT_KEY_BASE64`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` | App Store Connect API key (`.p8`) |
 
 `APP_ENV` is optional for apps without a `.env.example`. When that file exists,
 every key in it must have a value.
+
+## Versions
+
+With `auto-version-code: true` the build uses the next free `versionCode` on
+Google Play, so nobody has to raise it. `versionName` stays in `build.gradle` and
+must match the release tag.
 
 ## Speed
 
@@ -50,7 +57,7 @@ every key in it must have a value.
 - Anyone who can push a branch to an app repo can read that repo's secrets with
   a workflow of their own. Keep write access small and require 2FA.
 - Anyone who can change this repo can reach the secrets of every app that calls
-  it. Call a fixed version (`@v1.1.1`), never `@main`.
+  it. Call a fixed version (`@v1.2.0`), never `@main`.
 - Release tags only work for commits that are already on the default branch.
 - Third-party actions are pinned to a commit.
 

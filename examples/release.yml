@@ -1,39 +1,48 @@
 # Copy to .github/workflows/release.yml in the app repo.
-#   git tag android-v1.2.3   -> Google Play production (must equal versionName)
-#   git tag ios-v1.2.3       -> App Store
-#   Actions tab, Run workflow -> testing track
+#   Merge to main              -> Google Play internal testing
+#   git tag android-v1.2.3     -> Google Play production (must equal versionName)
+#   git tag ios-v1.2.3         -> App Store
+#   Actions tab, Run workflow  -> Firebase, Play internal or TestFlight, from any branch
 name: Release
 
 on:
   push:
+    branches: [main]
     tags: ['android-v*', 'ios-v*']
+    # Only applies to branches; a tag always releases.
+    paths-ignore: ['**.md', '.github/**', 'docs/**', 'ios/**', '**/__tests__/**']
   workflow_dispatch:
     inputs:
-      platform:
+      target:
         type: choice
-        options: [android, ios]
+        options: [android-firebase, android-internal, ios-testflight]
         required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.platform || github.ref_name }}
+  group: release-${{ github.ref_type == 'tag' && github.ref_name || inputs.target || 'android-internal' }}
   cancel-in-progress: false
 
 jobs:
   check:
-    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.1.1
+    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.2.0
 
   android:
     needs: check
-    if: startsWith(github.ref, 'refs/tags/android-v') || inputs.platform == 'android'
-    uses: masterdiskon/mobile-ci/.github/workflows/android-release.yml@v1.1.1
+    if: >-
+      startsWith(github.ref, 'refs/tags/android-v') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      startsWith(inputs.target, 'android-')
+    uses: masterdiskon/mobile-ci/.github/workflows/android-release.yml@v1.2.0
     with:
-      lane: ${{ github.event_name == 'push' && 'production' || 'internal' }}
+      destination: ${{ inputs.target == 'android-firebase' && 'firebase' || 'play' }}
+      lane: ${{ github.ref_type == 'tag' && 'production' || inputs.target == 'android-firebase' && 'distribute' || 'internal' }}
+      auto-version-code: ${{ inputs.target != 'android-firebase' }}
       signing-prefix: MYAPP_UPLOAD
       # Testing builds: only the CPU type nearly every phone has.
-      architectures: ${{ github.event_name != 'push' && 'arm64-v8a' || '' }}
+      architectures: ${{ github.ref_type != 'tag' && 'arm64-v8a' || '' }}
     secrets:
       APP_ENV: ${{ secrets.APP_ENV }}
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -41,13 +50,14 @@ jobs:
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       PLAY_CONSOLE_JSON_BASE64: ${{ secrets.PLAY_CONSOLE_JSON_BASE64 }}
+      FIREBASE_SERVICE_ACCOUNT_BASE64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 }}
 
   ios:
     needs: check
-    if: startsWith(github.ref, 'refs/tags/ios-v') || inputs.platform == 'ios'
-    uses: masterdiskon/mobile-ci/.github/workflows/ios-release.yml@v1.1.1
+    if: startsWith(github.ref, 'refs/tags/ios-v') || inputs.target == 'ios-testflight'
+    uses: masterdiskon/mobile-ci/.github/workflows/ios-release.yml@v1.2.0
     with:
-      lane: ${{ github.event_name == 'push' && 'release' || 'beta' }}
+      lane: ${{ github.ref_type == 'tag' && 'release' || 'beta' }}
       pass-version: true
     secrets:
       APP_ENV: ${{ secrets.APP_ENV }}

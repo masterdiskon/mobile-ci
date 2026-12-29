@@ -52,16 +52,30 @@ expect fail 'env: one key missing'                  APP_ENV='API_URL=https://x'
 expect ok   'env: complete'                         APP_ENV=$'API_URL=https://x\nAPI_KEY=1'
 grep -qx 'API_KEY=1' .env
 
-step android-release 'Check Google Play access and versionCode'
-expect fail 'play key: empty'                       PLAY_BASE64=
-expect fail 'play key: no private key'              PLAY_BASE64="$(printf '{"client_email":"a@b"}' | base64)"
+step android-release 'Check store access and versionCode'
+expect fail 'play key: empty'                       SERVICE_ACCOUNT_BASE64=
+expect fail 'play key: no private key'              SERVICE_ACCOUNT_BASE64="$(printf '{"client_email":"a@b"}' | base64)"
 grep -q 'not a valid service account' "$work/out"
 
-step android-release 'Prepare signing and Google Play credentials'
+step android-release 'Check the destination'
+expect ok   'destination: firebase'                 DESTINATION=firebase
+expect fail 'destination: typo'                     DESTINATION=firebse
+
+step android-release 'Set versionCode'
+printf 'android {\n    defaultConfig {\n        versionCode 7\n        versionName "1.2.3"\n    }\n}\n' > android/app/build.gradle
+expect ok   'versionCode: replaced'                 RELEASE_VERSION_CODE=42
+grep -qx '        versionCode 42' android/app/build.gradle
+grep -q 'versionName "1.2.3"' android/app/build.gradle
+
+step android-release 'Prepare signing and store credentials'
 play=$(printf '{"client_email":"a@b"}' | base64)
-expect ok   'credentials: valid'                    KEYSTORE_BASE64="$(printf key | base64)" PLAY_BASE64="$play" KEYSTORE_PATH=android/app/up.jks
+expect ok   'credentials: valid'                    KEYSTORE_BASE64="$(printf key | base64)" SERVICE_ACCOUNT_BASE64="$play" KEYSTORE_PATH=android/app/up.jks
 test "$(cat android/app/up.jks)" = key
 test -s android/fastlane/play-console.json
-expect fail 'credentials: keystore empty'           KEYSTORE_BASE64= PLAY_BASE64="$play" KEYSTORE_PATH=
-expect fail 'credentials: not a service account'    KEYSTORE_BASE64="$(printf key | base64)" PLAY_BASE64="$(printf '{}' | base64)" KEYSTORE_PATH=
+rm android/fastlane/play-console.json
+expect ok   'credentials: firebase'                 DESTINATION=firebase KEYSTORE_BASE64="$(printf key | base64)" SERVICE_ACCOUNT_BASE64="$play" KEYSTORE_PATH=
+grep -q '^GOOGLE_APPLICATION_CREDENTIALS=' "$work/env"
+test ! -e android/fastlane/play-console.json
+expect fail 'credentials: keystore empty'           KEYSTORE_BASE64= SERVICE_ACCOUNT_BASE64="$play" KEYSTORE_PATH=
+expect fail 'credentials: not a service account'    KEYSTORE_BASE64="$(printf key | base64)" SERVICE_ACCOUNT_BASE64="$(printf '{}' | base64)" KEYSTORE_PATH=
 exit "$failed"

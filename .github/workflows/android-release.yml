@@ -11,6 +11,16 @@ on:
         description: Release tags look like <prefix><version>
         type: string
         default: android-v
+      destination:
+        description: Where the lane uploads to, play or firebase
+        type: string
+        default: play
+      auto-version-code:
+        description: >-
+          Build with the next free versionCode on Google Play instead of the one
+          in android/app/build.gradle. The change is not committed.
+        type: boolean
+        default: false
       signing-prefix:
         description: >-
           Prefix of the signing values build.gradle reads, e.g. MD_UPLOAD for
@@ -56,14 +66,18 @@ on:
       ANDROID_KEY_PASSWORD:
         required: true
       PLAY_CONSOLE_JSON_BASE64:
-        required: true
+        description: Service account for Google Play, needed for destination play
+        required: false
+      FIREBASE_SERVICE_ACCOUNT_BASE64:
+        description: Service account for App Distribution, needed for destination firebase
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   release:
-    name: Build & upload to Google Play
+    name: Build & upload (${{ inputs.destination }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
@@ -124,25 +138,37 @@ jobs:
         env:
           APP_ENV: ${{ secrets.APP_ENV }}
 
+      - name: Check the destination
+        run: |
+          case "$DESTINATION" in
+            play | firebase) ;;
+            *) echo "::error::destination must be play or firebase, not $DESTINATION."; exit 1 ;;
+          esac
+        env:
+          DESTINATION: ${{ inputs.destination }}
+
       # Fails here instead of after the build when the key is revoked or the
       # version was already uploaded. The draft edit it opens is thrown away.
-      - name: Check Google Play access and versionCode
+      - name: Check store access and versionCode
         run: |
           node <<'JS'
           const {sign} = require('crypto');
+          const {appendFileSync, readFileSync} = require('fs');
+          const firebase = process.env.DESTINATION === 'firebase';
+          const autoCode = process.env.AUTO_VERSION_CODE === 'true';
           const fail = message => {
-            console.log(`::error::PLAY_CONSOLE_JSON_BASE64: ${message}`);
+            console.log(`::error::${process.env.SECRET_NAME}: ${message}`);
             process.exit(1);
           };
           const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
           (async () => {
             let body;
             try {
-              const key = JSON.parse(Buffer.from(process.env.PLAY_BASE64, 'base64').toString());
+              const key = JSON.parse(Buffer.from(process.env.SERVICE_ACCOUNT_BASE64, 'base64').toString());
               const now = Math.floor(Date.now() / 1000);
               const claims = {
                 iss: key.client_email,
-                scope: 'https://www.googleapis.com/auth/androidpublisher',
+                scope: `https://www.googleapis.com/auth/${firebase ? 'cloud-platform' : 'androidpublisher'}`,
                 aud: 'https://oauth2.googleapis.com/token',
                 iat: now,
                 exp: now + 300,
@@ -162,10 +188,16 @@ jobs:
               fail(`Google rejected the key (${result.error}: ${result.error_description}).`);
             }
             console.log('Google accepts the key.');
+            if (firebase) {
+              return;
+            }
 
-            const gradle = require('fs').readFileSync('android/app/build.gradle', 'utf8');
+            const gradle = readFileSync('android/app/build.gradle', 'utf8');
             const appId = gradle.match(/^\s*applicationId[\s=]+["']([\w.]+)["']/m)?.[1];
             const code = Number(gradle.match(/^\s*versionCode[\s=]+(\d+)\s*$/m)?.[1]);
+            if (autoCode && (!appId || !code)) {
+              fail('auto-version-code needs plain applicationId and versionCode values in build.gradle.');
+            }
             if (!appId || !code) {
               console.log('::notice::applicationId or versionCode is not a plain value; skipping the version check.');
               return;
@@ -188,6 +220,15 @@ jobs:
               ...((await api(`/${id}/apks`)).apks ?? []),
             ].map(item => item.versionCode);
             await api(`/${id}`, 'DELETE');
+            if (autoCode) {
+              // A testing build and a production tag may start together. Leaving a
+              // gap for tags keeps them from picking the same number.
+              const step = process.env.GITHUB_REF_TYPE === 'tag' ? 2 : 1;
+              const next = Math.max(code - 1, ...uploaded) + step;
+              appendFileSync(process.env.GITHUB_ENV, `RELEASE_VERSION_CODE=${next}\n`);
+              console.log(`::notice::Building versionCode ${next}.`);
+              return;
+            }
             if (uploaded.includes(code)) {
               console.log(`::error::versionCode ${code} is already on Google Play. Raise it above ${Math.max(...uploaded)}.`);
               process.exit(1);
@@ -196,7 +237,10 @@ jobs:
           })().catch(error => fail(`could not reach Google (${error.message}).`));
           JS
         env:
-          PLAY_BASE64: ${{ secrets.PLAY_CONSOLE_JSON_BASE64 }}
+          DESTINATION: ${{ inputs.destination }}
+          AUTO_VERSION_CODE: ${{ inputs.auto-version-code }}
+          SECRET_NAME: ${{ inputs.destination == 'firebase' && 'FIREBASE_SERVICE_ACCOUNT_BASE64' || 'PLAY_CONSOLE_JSON_BASE64' }}
+          SERVICE_ACCOUNT_BASE64: ${{ inputs.destination == 'firebase' && secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 || secrets.PLAY_CONSOLE_JSON_BASE64 }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -230,6 +274,15 @@ jobs:
             gradle-v2-${{ runner.os }}-${{ inputs.architectures || 'all' }}-
             gradle-v2-${{ runner.os }}-
 
+      # After the cache key is computed, so a new number does not empty the cache.
+      - name: Set versionCode
+        if: env.RELEASE_VERSION_CODE != ''
+        run: |
+          file=android/app/build.gradle
+          sed -i.bak -E "s/^([[:space:]]*versionCode[[:space:]=]+)[0-9]+[[:space:]]*$/\1$RELEASE_VERSION_CODE/" "$file"
+          rm "$file.bak"
+          grep -qE "^[[:space:]]*versionCode[[:space:]=]+$RELEASE_VERSION_CODE$" "$file"
+
       # This file wins over the laptop settings in the app's gradle.properties.
       - name: Configure Gradle for the runner
         run: |
@@ -261,28 +314,33 @@ jobs:
           BUNDLER_VERSION: ${{ inputs.bundler-version }}
 
       # Secrets are written last, after third-party install scripts have run.
-      - name: Prepare signing and Google Play credentials
+      - name: Prepare signing and store credentials
         run: |
           umask 077
           keystore="$RUNNER_TEMP/upload.keystore"
-          play="$RUNNER_TEMP/play-console.json"
+          account="$RUNNER_TEMP/service-account.json"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          printf '%s' "$PLAY_BASE64" | base64 --decode > "$play"
+          printf '%s' "$SERVICE_ACCOUNT_BASE64" | base64 --decode > "$account"
           test -s "$keystore"
-          jq -e .client_email "$play" > /dev/null || { echo "::error::PLAY_CONSOLE_JSON_BASE64 is not a service account."; exit 1; }
+          jq -e .client_email "$account" > /dev/null || { echo "::error::The service account secret is not valid JSON."; exit 1; }
           if [ -n "$KEYSTORE_PATH" ]; then
             mkdir -p "$(dirname "$KEYSTORE_PATH")"
             cp "$keystore" "$KEYSTORE_PATH"
           fi
+          if [ "$DESTINATION" = firebase ]; then
+            echo "GOOGLE_APPLICATION_CREDENTIALS=$account" >> "$GITHUB_ENV"
+            exit 0
+          fi
           mkdir -p android/fastlane
-          cp "$play" android/fastlane/play-console.json
+          cp "$account" android/fastlane/play-console.json
           {
-            echo "PLAY_CONSOLE_JSON_KEY_FILE=$play"
-            echo "SUPPLY_JSON_KEY=$play"
+            echo "PLAY_CONSOLE_JSON_KEY_FILE=$account"
+            echo "SUPPLY_JSON_KEY=$account"
           } >> "$GITHUB_ENV"
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          PLAY_BASE64: ${{ secrets.PLAY_CONSOLE_JSON_BASE64 }}
+          DESTINATION: ${{ inputs.destination }}
+          SERVICE_ACCOUNT_BASE64: ${{ inputs.destination == 'firebase' && secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 || secrets.PLAY_CONSOLE_JSON_BASE64 }}
           KEYSTORE_PATH: ${{ inputs.keystore-path }}
 
       - name: Run Fastlane
@@ -297,6 +355,9 @@ jobs:
               export "${form}${SIGNING_PREFIX}_KEY_PASSWORD=$KEY_PASSWORD"
             done
           fi
+          # Lanes can show testers which commit they are testing.
+          RELEASE_NOTES="$GITHUB_REF_NAME ${GITHUB_SHA:0:8}: $(git log -1 --format=%s)"
+          export RELEASE_NOTES
           bundle "_${BUNDLER_VERSION}_" exec fastlane "$LANE"
         env:
           LANE: ${{ inputs.lane }}
