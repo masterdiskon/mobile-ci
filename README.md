@@ -10,6 +10,11 @@ apps in any organization can call it. It must never hold secrets or app code.
 | `android-release.yml` | Builds with the app's Fastlane lane and uploads to Google Play or Firebase App Distribution |
 | `ios-release.yml` | Builds with the app's Fastlane lane and uploads to App Store Connect |
 
+## Guides (Indonesian)
+
+- [Alur kerja dan rilis](docs/alur-rilis.md): for developers, QA and release owners
+- [Memasang pipeline di app baru](docs/pasang-di-app.md): step-by-step setup
+
 ## Add it to an app
 
 1. Copy `examples/ci.yml` and `examples/release.yml` to `.github/workflows/`.
