@@ -1,0 +1,56 @@
+# Copy to .github/workflows/release.yml in the app repo.
+#   git tag android-v1.2.3   -> Google Play production (must equal versionName)
+#   git tag ios-v1.2.3       -> App Store
+#   Actions tab, Run workflow -> testing track
+name: Release
+
+on:
+  push:
+    tags: ['android-v*', 'ios-v*']
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        options: [android, ios]
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.platform || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.0.0
+
+  android:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/android-v') || inputs.platform == 'android'
+    uses: masterdiskon/mobile-ci/.github/workflows/android-release.yml@v1.0.0
+    with:
+      lane: ${{ github.event_name == 'push' && 'production' || 'internal' }}
+      signing-prefix: MYAPP_UPLOAD
+    secrets:
+      APP_ENV: ${{ secrets.APP_ENV }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      PLAY_CONSOLE_JSON_BASE64: ${{ secrets.PLAY_CONSOLE_JSON_BASE64 }}
+
+  ios:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/ios-v') || inputs.platform == 'ios'
+    uses: masterdiskon/mobile-ci/.github/workflows/ios-release.yml@v1.0.0
+    with:
+      lane: ${{ github.event_name == 'push' && 'release' || 'beta' }}
+      pass-version: true
+    secrets:
+      APP_ENV: ${{ secrets.APP_ENV }}
+      IOS_CERTIFICATES_P12_BASE64: ${{ secrets.IOS_CERTIFICATES_P12_BASE64 }}
+      IOS_CERTIFICATES_PASSWORD: ${{ secrets.IOS_CERTIFICATES_PASSWORD }}
+      APP_STORE_CONNECT_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_BASE64 }}
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}

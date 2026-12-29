@@ -1,0 +1,51 @@
+# mobile-ci
+
+Shared GitHub Actions workflows for React Native apps. This repo is public so
+apps in any organization can call it. It must never hold secrets or app code.
+
+| Workflow | What it does |
+|---|---|
+| `check.yml` | Lint, typecheck, test. Reads no secrets. |
+| `android-release.yml` | Builds with the app's Fastlane lane and uploads to Google Play |
+| `ios-release.yml` | Builds with the app's Fastlane lane and uploads to App Store Connect |
+
+## Add it to an app
+
+1. Copy `examples/ci.yml` and `examples/release.yml` to `.github/workflows/`.
+2. Set `lane` to lanes that exist in the app's Fastfile.
+3. Tell Android where the signing values go:
+   - `build.gradle` reads variables such as `MYAPP_UPLOAD_STORE_FILE`: set `signing-prefix: MYAPP_UPLOAD`.
+   - `build.gradle` reads a fixed file such as `keystore.jks`: set `keystore-path: android/app/keystore.jks`.
+4. Add the secrets below to the app repo.
+5. Run a testing build from the Actions tab before the first production tag.
+
+## Secrets
+
+Secrets live in each app repo, with the same names everywhere.
+
+| Secret | How to fill it |
+|---|---|
+| `APP_ENV` | `gh secret set APP_ENV < .env` |
+| `ANDROID_KEYSTORE_BASE64` | `base64 -i upload.jks \| gh secret set ANDROID_KEYSTORE_BASE64` |
+| `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | `gh secret set NAME` |
+| `PLAY_CONSOLE_JSON_BASE64` | Base64 of the Google Play service account JSON |
+| `IOS_CERTIFICATES_P12_BASE64`, `IOS_CERTIFICATES_PASSWORD` | Keychain Access: export the Apple Distribution certificate (and Apple Development for automatic signing) with its private key as one `.p12` |
+| `APP_STORE_CONNECT_KEY_BASE64`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` | App Store Connect API key (`.p8`) |
+
+`APP_ENV` is optional for apps without a `.env.example`. When that file exists,
+every key in it must have a value.
+
+## Safety
+
+- Anyone who can push a branch to an app repo can read that repo's secrets with
+  a workflow of their own. Keep write access small and require 2FA.
+- Anyone who can change this repo can reach the secrets of every app that calls
+  it. Call a fixed version (`@v1.0.0`), never `@main`.
+- Release tags only work for commits that are already on the default branch.
+- Third-party actions are pinned to a commit.
+
+## Change it
+
+Open a pull request. `self-test.yml` lints the workflows and runs the tag, `.env`
+and credential steps. After merging, publish a new version tag, then update the
+version in each app. Never move an existing tag.

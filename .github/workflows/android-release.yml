@@ -1,0 +1,202 @@
+name: Android release
+
+on:
+  workflow_call:
+    inputs:
+      lane:
+        description: Fastlane lane to run in android/
+        type: string
+        required: true
+      tag-prefix:
+        description: Release tags look like <prefix><version>
+        type: string
+        default: android-v
+      signing-prefix:
+        description: >-
+          Prefix of the signing values build.gradle reads, e.g. MD_UPLOAD for
+          MD_UPLOAD_STORE_FILE, _STORE_PASSWORD, _KEY_ALIAS and _KEY_PASSWORD
+        type: string
+        default: ''
+      keystore-path:
+        description: Where build.gradle expects the keystore, when the path is fixed
+        type: string
+        default: ''
+      java-version:
+        type: string
+        default: '17'
+      node-version:
+        type: string
+        default: '22'
+      install-command:
+        type: string
+        default: npm ci
+      ruby-version:
+        type: string
+        default: '3.3'
+      bundler-version:
+        description: Bundler that can read the app's Gemfile.lock
+        type: string
+        default: 2.4.22
+    secrets:
+      APP_ENV:
+        required: false
+      ANDROID_KEYSTORE_BASE64:
+        required: true
+      ANDROID_KEYSTORE_PASSWORD:
+        required: true
+      ANDROID_KEY_ALIAS:
+        required: true
+      ANDROID_KEY_PASSWORD:
+        required: true
+      PLAY_CONSOLE_JSON_BASE64:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build & upload to Google Play
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # A tag may only release a commit that is already on the default branch.
+      - name: Verify the release tag
+        if: github.ref_type == 'tag'
+        run: |
+          case "$GITHUB_REF_NAME" in
+            "$TAG_PREFIX"[0-9]*) version="${GITHUB_REF_NAME#"$TAG_PREFIX"}" ;;
+            *) echo "::error::Tag $GITHUB_REF_NAME does not look like ${TAG_PREFIX}1.2.3."; exit 1 ;;
+          esac
+          if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::Version $version may only hold numbers and dots."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH"; then
+            echo "::error::Tag $GITHUB_REF_NAME is not on $DEFAULT_BRANCH."
+            exit 1
+          fi
+          name=$(sed -nE "s/^[[:space:]]*versionName[[:space:]=]+[\"']([^\"']+)[\"'].*/\1/p" android/app/build.gradle | head -1)
+          if [ "$name" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match versionName $name."
+            exit 1
+          fi
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+        env:
+          TAG_PREFIX: ${{ inputs.tag-prefix }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+      # Values in .env are bundled into the app, so a missing one ships a broken build.
+      - name: Write .env
+        run: |
+          if [ -z "$APP_ENV" ]; then
+            if [ -f .env.example ]; then
+              echo "::error::Secret APP_ENV is empty. Run: gh secret set APP_ENV < .env"
+              exit 1
+            fi
+            exit 0
+          fi
+          umask 077
+          printf '%s\n' "$APP_ENV" > .env
+          [ -f .env.example ] || exit 0
+          missing=0
+          while read -r key; do
+            if ! grep -qE "^$key=.+" .env; then
+              echo "::error::$key is missing from secret APP_ENV."
+              missing=1
+            fi
+          done < <(grep -oE '^[A-Za-z_][A-Za-z0-9_]*' .env.example)
+          exit "$missing"
+        env:
+          APP_ENV: ${{ secrets.APP_ENV }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: bash -euo pipefail -c "$COMMAND"
+        env:
+          COMMAND: ${{ inputs.install-command }}
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+
+      # Overrides laptop-only JDK paths and memory settings in the app's gradle.properties.
+      - name: Configure Gradle for the runner
+        run: |
+          mkdir -p ~/.gradle
+          {
+            echo "org.gradle.java.home=$JAVA_HOME"
+            echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          } >> ~/.gradle/gradle.properties
+
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
+        with:
+          ruby-version: ${{ inputs.ruby-version }}
+          bundler: none
+
+      - name: Install Fastlane
+        working-directory: android
+        run: |
+          gem install bundler --no-document -v "$BUNDLER_VERSION"
+          bundle "_${BUNDLER_VERSION}_" install --jobs 4 --retry 3
+        env:
+          BUNDLER_VERSION: ${{ inputs.bundler-version }}
+
+      # Secrets are written last, after third-party install scripts have run.
+      - name: Prepare signing and Google Play credentials
+        run: |
+          umask 077
+          keystore="$RUNNER_TEMP/upload.keystore"
+          play="$RUNNER_TEMP/play-console.json"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          printf '%s' "$PLAY_BASE64" | base64 --decode > "$play"
+          test -s "$keystore"
+          jq -e .client_email "$play" > /dev/null || { echo "::error::PLAY_CONSOLE_JSON_BASE64 is not a service account."; exit 1; }
+          if [ -n "$KEYSTORE_PATH" ]; then
+            mkdir -p "$(dirname "$KEYSTORE_PATH")"
+            cp "$keystore" "$KEYSTORE_PATH"
+          fi
+          mkdir -p android/fastlane
+          cp "$play" android/fastlane/play-console.json
+          {
+            echo "PLAY_CONSOLE_JSON_KEY_FILE=$play"
+            echo "SUPPLY_JSON_KEY=$play"
+          } >> "$GITHUB_ENV"
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PLAY_BASE64: ${{ secrets.PLAY_CONSOLE_JSON_BASE64 }}
+          KEYSTORE_PATH: ${{ inputs.keystore-path }}
+
+      - name: Run Fastlane
+        working-directory: android
+        run: |
+          if [ -n "$SIGNING_PREFIX" ]; then
+            # Both forms: System.getenv(...) and Gradle project properties.
+            for form in "" ORG_GRADLE_PROJECT_; do
+              export "${form}${SIGNING_PREFIX}_STORE_FILE=$RUNNER_TEMP/upload.keystore"
+              export "${form}${SIGNING_PREFIX}_STORE_PASSWORD=$STORE_PASSWORD"
+              export "${form}${SIGNING_PREFIX}_KEY_ALIAS=$KEY_ALIAS"
+              export "${form}${SIGNING_PREFIX}_KEY_PASSWORD=$KEY_PASSWORD"
+            done
+          fi
+          bundle "_${BUNDLER_VERSION}_" exec fastlane "$LANE"
+        env:
+          LANE: ${{ inputs.lane }}
+          BUNDLER_VERSION: ${{ inputs.bundler-version }}
+          SIGNING_PREFIX: ${{ inputs.signing-prefix }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          FASTLANE_SKIP_UPDATE_CHECK: 'true'

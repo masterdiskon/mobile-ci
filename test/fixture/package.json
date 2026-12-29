@@ -1,0 +1,8 @@
+{
+  "name": "mobile-ci-fixture",
+  "private": true,
+  "scripts": {
+    "lint": "node --check index.js",
+    "test": "node --test"
+  }
+}
