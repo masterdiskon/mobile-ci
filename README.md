@@ -42,14 +42,15 @@ every key in it must have a value.
 
 - `android-release.yml` caches Gradle downloads and compiled libraries. Release
   tags read the cache written by testing builds on the default branch.
-- It asks Google to accept the Play key before the build starts.
+- Before the build starts it checks that Google accepts the Play key and that
+  `versionCode` was not uploaded before.
 
 ## Safety
 
 - Anyone who can push a branch to an app repo can read that repo's secrets with
   a workflow of their own. Keep write access small and require 2FA.
 - Anyone who can change this repo can reach the secrets of every app that calls
-  it. Call a fixed version (`@v1.1.0`), never `@main`.
+  it. Call a fixed version (`@v1.1.1`), never `@main`.
 - Release tags only work for commits that are already on the default branch.
 - Third-party actions are pinned to a commit.
 

@@ -23,12 +23,12 @@ concurrency:
 
 jobs:
   check:
-    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.1.0
+    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.1.1
 
   android:
     needs: check
     if: startsWith(github.ref, 'refs/tags/android-v') || inputs.platform == 'android'
-    uses: masterdiskon/mobile-ci/.github/workflows/android-release.yml@v1.1.0
+    uses: masterdiskon/mobile-ci/.github/workflows/android-release.yml@v1.1.1
     with:
       lane: ${{ github.event_name == 'push' && 'production' || 'internal' }}
       signing-prefix: MYAPP_UPLOAD
@@ -45,7 +45,7 @@ jobs:
   ios:
     needs: check
     if: startsWith(github.ref, 'refs/tags/ios-v') || inputs.platform == 'ios'
-    uses: masterdiskon/mobile-ci/.github/workflows/ios-release.yml@v1.1.0
+    uses: masterdiskon/mobile-ci/.github/workflows/ios-release.yml@v1.1.1
     with:
       lane: ${{ github.event_name == 'push' && 'release' || 'beta' }}
       pass-version: true

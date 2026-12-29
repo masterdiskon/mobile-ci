@@ -52,7 +52,7 @@ expect fail 'env: one key missing'                  APP_ENV='API_URL=https://x'
 expect ok   'env: complete'                         APP_ENV=$'API_URL=https://x\nAPI_KEY=1'
 grep -qx 'API_KEY=1' .env
 
-step android-release 'Check the Google Play key'
+step android-release 'Check Google Play access and versionCode'
 expect fail 'play key: empty'                       PLAY_BASE64=
 expect fail 'play key: no private key'              PLAY_BASE64="$(printf '{"client_email":"a@b"}' | base64)"
 grep -q 'not a valid service account' "$work/out"
