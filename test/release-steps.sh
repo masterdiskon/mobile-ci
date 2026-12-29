@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the tag, .env and credential steps of the release workflows against a
-# throwaway repo. No real secrets, no network. Needs ruby (for YAML) and jq.
+# throwaway repo. No real secrets, no network. Needs ruby (for YAML), node and jq.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -51,6 +51,11 @@ expect fail 'env: secret empty'                     APP_ENV=
 expect fail 'env: one key missing'                  APP_ENV='API_URL=https://x'
 expect ok   'env: complete'                         APP_ENV=$'API_URL=https://x\nAPI_KEY=1'
 grep -qx 'API_KEY=1' .env
+
+step android-release 'Check the Google Play key'
+expect fail 'play key: empty'                       PLAY_BASE64=
+expect fail 'play key: no private key'              PLAY_BASE64="$(printf '{"client_email":"a@b"}' | base64)"
+grep -q 'not a valid service account' "$work/out"
 
 step android-release 'Prepare signing and Google Play credentials'
 play=$(printf '{"client_email":"a@b"}' | base64)

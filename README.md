@@ -17,7 +17,10 @@ apps in any organization can call it. It must never hold secrets or app code.
    - `build.gradle` reads variables such as `MYAPP_UPLOAD_STORE_FILE`: set `signing-prefix: MYAPP_UPLOAD`.
    - `build.gradle` reads a fixed file such as `keystore.jks`: set `keystore-path: android/app/keystore.jks`.
 4. Add the secrets below to the app repo.
-5. Run a testing build from the Actions tab before the first production tag.
+5. Optional: set `architectures: arm64-v8a` for faster testing builds. First make
+   `abiFilters` in `build.gradle` read `reactNativeArchitectures`, or the app will
+   claim CPU types it has no native code for. Never promote such a build to production.
+6. Run a testing build from the Actions tab before the first production tag.
 
 ## Secrets
 
@@ -35,12 +38,18 @@ Secrets live in each app repo, with the same names everywhere.
 `APP_ENV` is optional for apps without a `.env.example`. When that file exists,
 every key in it must have a value.
 
+## Speed
+
+- `android-release.yml` caches Gradle downloads and compiled libraries. Release
+  tags read the cache written by testing builds on the default branch.
+- It asks Google to accept the Play key before the build starts.
+
 ## Safety
 
 - Anyone who can push a branch to an app repo can read that repo's secrets with
   a workflow of their own. Keep write access small and require 2FA.
 - Anyone who can change this repo can reach the secrets of every app that calls
-  it. Call a fixed version (`@v1.0.0`), never `@main`.
+  it. Call a fixed version (`@v1.1.0`), never `@main`.
 - Release tags only work for commits that are already on the default branch.
 - Third-party actions are pinned to a commit.
 

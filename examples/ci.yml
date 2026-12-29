@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.0.0
+    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.1.0
     with:
       node-version: '22'
       lint-command: npm run lint

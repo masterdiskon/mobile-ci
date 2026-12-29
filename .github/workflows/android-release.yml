@@ -21,6 +21,13 @@ on:
         description: Where build.gradle expects the keystore, when the path is fixed
         type: string
         default: ''
+      architectures:
+        description: >-
+          CPU types to build, e.g. arm64-v8a for a faster testing build. Leave
+          empty to use reactNativeArchitectures from the app. The app's
+          abiFilters must read that property too.
+        type: string
+        default: ''
       java-version:
         type: string
         default: '17'
@@ -117,6 +124,48 @@ jobs:
         env:
           APP_ENV: ${{ secrets.APP_ENV }}
 
+      # Asks Google for a token first: a revoked key fails here, not after the build.
+      - name: Check the Google Play key
+        run: |
+          node <<'JS'
+          const {sign} = require('crypto');
+          const fail = message => {
+            console.log(`::error::PLAY_CONSOLE_JSON_BASE64: ${message}`);
+            process.exit(1);
+          };
+          const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+          (async () => {
+            let body;
+            try {
+              const key = JSON.parse(Buffer.from(process.env.PLAY_BASE64, 'base64').toString());
+              const now = Math.floor(Date.now() / 1000);
+              const claims = {
+                iss: key.client_email,
+                scope: 'https://www.googleapis.com/auth/androidpublisher',
+                aud: 'https://oauth2.googleapis.com/token',
+                iat: now,
+                exp: now + 300,
+              };
+              const unsigned = `${encode({alg: 'RS256', typ: 'JWT'})}.${encode(claims)}`;
+              const signature = sign('RSA-SHA256', Buffer.from(unsigned), key.private_key);
+              body = new URLSearchParams({
+                grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+                assertion: `${unsigned}.${signature.toString('base64url')}`,
+              });
+            } catch {
+              fail('not a valid service account JSON.');
+            }
+            const response = await fetch('https://oauth2.googleapis.com/token', {method: 'POST', body});
+            const result = await response.json();
+            if (!result.access_token) {
+              fail(`Google rejected the key (${result.error}: ${result.error_description}).`);
+            }
+            console.log('Google accepts the key.');
+          })().catch(error => fail(`could not reach Google (${error.message}).`));
+          JS
+        env:
+          PLAY_BASE64: ${{ secrets.PLAY_CONSOLE_JSON_BASE64 }}
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
@@ -132,14 +181,36 @@ jobs:
           distribution: temurin
           java-version: ${{ inputs.java-version }}
 
-      # Overrides laptop-only JDK paths and memory settings in the app's gradle.properties.
+      # Downloads and compiled libraries. Only runs on the default branch write a
+      # cache that release tags can read.
+      - name: Restore the Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-v1-${{ runner.os }}-${{ inputs.architectures || 'all' }}-${{ hashFiles('package-lock.json', 'yarn.lock', 'android/*.gradle*', 'android/gradle.properties', 'android/app/build.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-v1-${{ runner.os }}-${{ inputs.architectures || 'all' }}-
+            gradle-v1-${{ runner.os }}-
+
+      # This file wins over the laptop settings in the app's gradle.properties.
       - name: Configure Gradle for the runner
         run: |
           mkdir -p ~/.gradle
           {
             echo "org.gradle.java.home=$JAVA_HOME"
             echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            echo "org.gradle.workers.max=$(nproc)"
+            echo "org.gradle.parallel=true"
+            echo "org.gradle.caching=true"
+            if [ -n "$ARCHITECTURES" ]; then
+              echo "reactNativeArchitectures=$ARCHITECTURES"
+            fi
           } >> ~/.gradle/gradle.properties
+        env:
+          ARCHITECTURES: ${{ inputs.architectures }}
 
       - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
@@ -200,3 +271,15 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           FASTLANE_SKIP_UPDATE_CHECK: 'true'
+
+      # Also after a failed upload: the finished build is still worth keeping.
+      - name: Save the Gradle cache
+        if: >-
+          !cancelled() && steps.gradle-cache.outputs.cache-hit != 'true' &&
+          hashFiles('android/app/build/outputs/**/*.aab', 'android/app/build/outputs/**/*.apk') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
