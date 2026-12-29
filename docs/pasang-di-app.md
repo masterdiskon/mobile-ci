@@ -120,6 +120,6 @@ sekitar 10 kali lipat, jadi pakai build iOS seperlunya.
 
 ## Memperbarui versi pipeline
 
-App memanggil versi tetap, misalnya `@v1.3.0`, jadi perubahan di repo ini tidak
+App memanggil versi tetap, misalnya `@v1.3.1`, jadi perubahan di repo ini tidak
 langsung mengenai app. Untuk memperbarui, ganti versinya di **semua** baris `uses:` pada
 `ci.yml` dan `release.yml`, lalu coba lewat branch staging dulu.

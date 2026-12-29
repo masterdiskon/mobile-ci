@@ -75,7 +75,7 @@ Google Play, so nobody has to raise it. Raise
 - Anyone who can push a branch to an app repo can read that repo's secrets with
   a workflow of their own. Keep write access small and require 2FA.
 - Anyone who can change this repo can reach the secrets of every app that calls
-  it. Call a fixed version (`@v1.3.0`), never `@main`.
+  it. Call a fixed version (`@v1.3.1`), never `@main`.
 - Release tags only work for commits that are already on the default branch.
 - Third-party actions are pinned to a commit.
 
