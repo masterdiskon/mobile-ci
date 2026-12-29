@@ -3,8 +3,8 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    # release.yml tests pull requests to main and every merge.
+    branches-ignore: [main]
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.2.0
+    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.3.0
     with:
       node-version: '22'
       lint-command: npm run lint

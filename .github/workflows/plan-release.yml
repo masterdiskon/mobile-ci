@@ -1,0 +1,112 @@
+name: Plan release
+
+# Decides what an event releases, so apps share one set of rules:
+#   merge to the staging branch     -> android-firebase
+#   open pull request to production -> android-internal
+#   that pull request merged        -> android-production, if versionName went up
+#   tag ios-v*                      -> ios-release
+#   Run workflow                    -> the chosen target
+on:
+  workflow_call:
+    inputs:
+      staging-branch:
+        type: string
+        default: develop
+      production-branch:
+        type: string
+        default: main
+      version-file:
+        type: string
+        default: android/app/build.gradle
+      manual-target:
+        description: Target chosen in Run workflow
+        type: string
+        default: ''
+    outputs:
+      target:
+        description: android-firebase, android-internal, android-production, ios-release, ios-testflight or none
+        value: ${{ jobs.plan.outputs.target }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  plan:
+    name: Decide what to release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      target: ${{ steps.plan.outputs.target }}
+    steps:
+      - name: Plan
+        id: plan
+        shell: bash
+        run: |
+          finish() {
+            echo "target=$1" >> "$GITHUB_OUTPUT"
+            echo "::notice::$1: $2"
+            exit 0
+          }
+          version_at() {
+            gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/$VERSION_FILE?ref=$1" |
+              sed -nE "s/^[[:space:]]*versionName[[:space:]=]+[\"']([^\"']+)[\"'].*/\1/p" | head -1
+          }
+          went_up() { # old, new
+            [ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ] &&
+              [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$2" ]
+          }
+
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch)
+              case "$MANUAL_TARGET" in
+                android-firebase | android-internal | ios-testflight) finish "$MANUAL_TARGET" "started by hand" ;;
+                *) echo "::error::Unknown target $MANUAL_TARGET."; exit 1 ;;
+              esac
+              ;;
+            pull_request)
+              [ "$PR_BASE" = "$PRODUCTION_BRANCH" ] || finish none "pull request to $PR_BASE"
+              [ "$PR_DRAFT" = false ] || finish none "draft pull request"
+              [ "$PR_REPO" = "$GITHUB_REPOSITORY" ] || finish none "pull request from a fork"
+              old=$(version_at "$PR_BASE_SHA")
+              new=$(version_at "$PR_HEAD_SHA")
+              if ! went_up "$old" "$new"; then
+                echo "::warning::versionName is $new and $PRODUCTION_BRANCH has $old. Merging will NOT release to production until versionName goes up."
+              fi
+              finish android-internal "pull request to $PRODUCTION_BRANCH, version $new"
+              ;;
+            push)
+              case "$GITHUB_REF" in
+                refs/tags/ios-v*) finish ios-release "tag $GITHUB_REF_NAME" ;;
+                "refs/heads/$STAGING_BRANCH") finish android-firebase "merged to $STAGING_BRANCH" ;;
+                "refs/heads/$PRODUCTION_BRANCH") ;;
+                *) finish none "$GITHUB_REF releases nothing" ;;
+              esac
+              # GitHub can take a moment to link a new merge to its pull request.
+              for wait in 0 10 20; do
+                sleep "$wait"
+                merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+                  jq --arg base "$PRODUCTION_BRANCH" --arg sha "$GITHUB_SHA" \
+                    '[.[] | select(.merged_at != null and .base.ref == $base and .merge_commit_sha == $sha)] | length')
+                [ "$merged" -eq 0 ] || break
+              done
+              [ "$merged" -gt 0 ] || finish none "$GITHUB_SHA did not come from a merged pull request"
+              old=$(version_at "$BEFORE_SHA")
+              new=$(version_at "$GITHUB_SHA")
+              went_up "$old" "$new" || finish none "versionName did not go up ($old to $new)"
+              finish android-production "version $old to $new"
+              ;;
+            *) finish none "$GITHUB_EVENT_NAME releases nothing" ;;
+          esac
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANUAL_TARGET: ${{ inputs.manual-target }}
+          STAGING_BRANCH: ${{ inputs.staging-branch }}
+          PRODUCTION_BRANCH: ${{ inputs.production-branch }}
+          VERSION_FILE: ${{ inputs.version-file }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}

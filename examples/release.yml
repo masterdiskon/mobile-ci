@@ -1,16 +1,21 @@
 # Copy to .github/workflows/release.yml in the app repo.
-#   Merge to main              -> Google Play internal testing
-#   git tag android-v1.2.3     -> Google Play production (must equal versionName)
+#   Merge to develop           -> Firebase App Distribution
+#   Pull request to main       -> Google Play internal testing
+#   That pull request merged   -> Google Play production, if versionName went up
 #   git tag ios-v1.2.3         -> App Store
 #   Actions tab, Run workflow  -> Firebase, Play internal or TestFlight, from any branch
 name: Release
 
 on:
-  push:
+  pull_request:
     branches: [main]
-    tags: ['android-v*', 'ios-v*']
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ['**.md', '.github/**', 'docs/**', 'ios/**']
+  push:
+    branches: [develop, main]
+    tags: ['ios-v*']
     # Only applies to branches; a tag always releases.
-    paths-ignore: ['**.md', '.github/**', 'docs/**', 'ios/**', '**/__tests__/**']
+    paths-ignore: ['**.md', '.github/**', 'docs/**', 'ios/**']
   workflow_dispatch:
     inputs:
       target:
@@ -20,29 +25,35 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
+# Each merge to main has its own group, so a waiting production release is never replaced.
 concurrency:
-  group: release-${{ github.ref_type == 'tag' && github.ref_name || inputs.target || 'android-internal' }}
-  cancel-in-progress: false
+  group: release-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.sha || inputs.target || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    uses: masterdiskon/mobile-ci/.github/workflows/plan-release.yml@v1.3.0
+    with:
+      staging-branch: develop
+      manual-target: ${{ inputs.target }}
+
   check:
-    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.2.0
+    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.3.0
 
   android:
-    needs: check
-    if: >-
-      startsWith(github.ref, 'refs/tags/android-v') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      startsWith(inputs.target, 'android-')
-    uses: masterdiskon/mobile-ci/.github/workflows/android-release.yml@v1.2.0
+    needs: [plan, check]
+    if: startsWith(needs.plan.outputs.target, 'android-')
+    uses: masterdiskon/mobile-ci/.github/workflows/android-release.yml@v1.3.0
     with:
-      destination: ${{ inputs.target == 'android-firebase' && 'firebase' || 'play' }}
-      lane: ${{ github.ref_type == 'tag' && 'production' || inputs.target == 'android-firebase' && 'distribute' || 'internal' }}
-      auto-version-code: ${{ inputs.target != 'android-firebase' }}
+      destination: ${{ needs.plan.outputs.target == 'android-firebase' && 'firebase' || 'play' }}
+      lane: ${{ needs.plan.outputs.target == 'android-production' && 'production' || needs.plan.outputs.target == 'android-firebase' && 'distribute' || 'internal' }}
+      auto-version-code: ${{ needs.plan.outputs.target != 'android-firebase' }}
+      version-code-step: ${{ needs.plan.outputs.target == 'android-production' && 2 || 1 }}
       signing-prefix: MYAPP_UPLOAD
       # Testing builds: only the CPU type nearly every phone has.
-      architectures: ${{ github.ref_type != 'tag' && 'arm64-v8a' || '' }}
+      architectures: ${{ needs.plan.outputs.target != 'android-production' && 'arm64-v8a' || '' }}
     secrets:
       APP_ENV: ${{ secrets.APP_ENV }}
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -53,11 +64,11 @@ jobs:
       FIREBASE_SERVICE_ACCOUNT_BASE64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 }}
 
   ios:
-    needs: check
-    if: startsWith(github.ref, 'refs/tags/ios-v') || inputs.target == 'ios-testflight'
-    uses: masterdiskon/mobile-ci/.github/workflows/ios-release.yml@v1.2.0
+    needs: [plan, check]
+    if: startsWith(needs.plan.outputs.target, 'ios-')
+    uses: masterdiskon/mobile-ci/.github/workflows/ios-release.yml@v1.3.0
     with:
-      lane: ${{ github.ref_type == 'tag' && 'release' || 'beta' }}
+      lane: ${{ needs.plan.outputs.target == 'ios-release' && 'release' || 'beta' }}
       pass-version: true
     secrets:
       APP_ENV: ${{ secrets.APP_ENV }}

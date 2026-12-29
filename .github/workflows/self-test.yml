@@ -31,6 +31,9 @@ jobs:
       - name: Release steps
         run: test/release-steps.sh
 
+      - name: Release plan
+        run: test/plan-release.sh
+
   check:
     uses: ./.github/workflows/check.yml
     with:

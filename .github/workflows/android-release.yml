@@ -21,6 +21,12 @@ on:
           in android/app/build.gradle. The change is not committed.
         type: boolean
         default: false
+      version-code-step:
+        description: >-
+          How far above the highest number on Google Play. Give production 2 when
+          a testing build can start at the same time, so they never pick the same one.
+        type: number
+        default: 1
       signing-prefix:
         description: >-
           Prefix of the signing values build.gradle reads, e.g. MD_UPLOAD for
@@ -221,10 +227,7 @@ jobs:
             ].map(item => item.versionCode);
             await api(`/${id}`, 'DELETE');
             if (autoCode) {
-              // A testing build and a production tag may start together. Leaving a
-              // gap for tags keeps them from picking the same number.
-              const step = process.env.GITHUB_REF_TYPE === 'tag' ? 2 : 1;
-              const next = Math.max(code - 1, ...uploaded) + step;
+              const next = Math.max(code - 1, ...uploaded) + Number(process.env.VERSION_CODE_STEP);
               appendFileSync(process.env.GITHUB_ENV, `RELEASE_VERSION_CODE=${next}\n`);
               console.log(`::notice::Building versionCode ${next}.`);
               return;
@@ -239,6 +242,7 @@ jobs:
         env:
           DESTINATION: ${{ inputs.destination }}
           AUTO_VERSION_CODE: ${{ inputs.auto-version-code }}
+          VERSION_CODE_STEP: ${{ inputs.version-code-step }}
           SECRET_NAME: ${{ inputs.destination == 'firebase' && 'FIREBASE_SERVICE_ACCOUNT_BASE64' || 'PLAY_CONSOLE_JSON_BASE64' }}
           SERVICE_ACCOUNT_BASE64: ${{ inputs.destination == 'firebase' && secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 || secrets.PLAY_CONSOLE_JSON_BASE64 }}
 

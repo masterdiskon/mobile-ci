@@ -6,6 +6,7 @@ apps in any organization can call it. It must never hold secrets or app code.
 | Workflow | What it does |
 |---|---|
 | `check.yml` | Lint, typecheck, test. Reads no secrets. |
+| `plan-release.yml` | Decides what a merge, pull request or tag releases |
 | `android-release.yml` | Builds with the app's Fastlane lane and uploads to Google Play or Firebase App Distribution |
 | `ios-release.yml` | Builds with the app's Fastlane lane and uploads to App Store Connect |
 
@@ -20,7 +21,7 @@ apps in any organization can call it. It must never hold secrets or app code.
 5. Optional: set `architectures: arm64-v8a` for faster testing builds. First make
    `abiFilters` in `build.gradle` read `reactNativeArchitectures`, or the app will
    claim CPU types it has no native code for. Never promote such a build to production.
-6. Run a testing build from the Actions tab before the first production tag.
+6. Run a testing build from the Actions tab before the first production release.
 
 ## Secrets
 
@@ -39,16 +40,28 @@ Secrets live in each app repo, with the same names everywhere.
 `APP_ENV` is optional for apps without a `.env.example`. When that file exists,
 every key in it must have a value.
 
+## What releases what
+
+| Event | Result |
+|---|---|
+| Merge to the staging branch | Firebase App Distribution |
+| Pull request to the production branch | Google Play internal testing |
+| That pull request merged, `versionName` went up | Google Play production |
+| Direct push to the production branch, or same `versionName` | Nothing |
+
+The app workflow needs `pull-requests: read`. Agree on who may merge to the
+production branch: on GitHub Free a private repo cannot enforce it.
+
 ## Versions
 
 With `auto-version-code: true` the build uses the next free `versionCode` on
-Google Play, so nobody has to raise it. `versionName` stays in `build.gradle` and
-must match the release tag.
+Google Play, so nobody has to raise it. Raise
+`versionName` in `build.gradle` to release to production.
 
 ## Speed
 
-- `android-release.yml` caches Gradle downloads and compiled libraries. Release
-  tags read the cache written by testing builds on the default branch.
+- `android-release.yml` caches Gradle downloads and compiled libraries. Other
+  branches read the cache written by builds on the default branch.
 - Before the build starts it checks that Google accepts the Play key and that
   `versionCode` was not uploaded before.
 
@@ -57,12 +70,12 @@ must match the release tag.
 - Anyone who can push a branch to an app repo can read that repo's secrets with
   a workflow of their own. Keep write access small and require 2FA.
 - Anyone who can change this repo can reach the secrets of every app that calls
-  it. Call a fixed version (`@v1.2.0`), never `@main`.
+  it. Call a fixed version (`@v1.3.0`), never `@main`.
 - Release tags only work for commits that are already on the default branch.
 - Third-party actions are pinned to a commit.
 
 ## Change it
 
-Open a pull request. `self-test.yml` lints the workflows and runs the tag, `.env`
-and credential steps. After merging, publish a new version tag, then update the
+Open a pull request. `self-test.yml` lints the workflows and runs the release
+plan, tag, `.env` and credential steps. After merging, publish a new version tag, then update the
 version in each app. Never move an existing tag.
