@@ -34,18 +34,18 @@ concurrency:
 
 jobs:
   plan:
-    uses: masterdiskon/mobile-ci/.github/workflows/plan-release.yml@v1.3.1
+    uses: masterdiskon/mobile-ci/.github/workflows/plan-release.yml@v1.4.0
     with:
       staging-branch: develop
       manual-target: ${{ inputs.target }}
 
   check:
-    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.3.1
+    uses: masterdiskon/mobile-ci/.github/workflows/check.yml@v1.4.0
 
   android:
     needs: [plan, check]
     if: startsWith(needs.plan.outputs.target, 'android-')
-    uses: masterdiskon/mobile-ci/.github/workflows/android-release.yml@v1.3.1
+    uses: masterdiskon/mobile-ci/.github/workflows/android-release.yml@v1.4.0
     with:
       destination: ${{ needs.plan.outputs.target == 'android-firebase' && 'firebase' || 'play' }}
       lane: ${{ needs.plan.outputs.target == 'android-production' && 'production' || needs.plan.outputs.target == 'android-firebase' && 'distribute' || 'internal' }}
@@ -66,7 +66,7 @@ jobs:
   ios:
     needs: [plan, check]
     if: startsWith(needs.plan.outputs.target, 'ios-')
-    uses: masterdiskon/mobile-ci/.github/workflows/ios-release.yml@v1.3.1
+    uses: masterdiskon/mobile-ci/.github/workflows/ios-release.yml@v1.4.0
     with:
       lane: ${{ needs.plan.outputs.target == 'ios-release' && 'release' || 'beta' }}
       pass-version: true

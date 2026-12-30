@@ -90,6 +90,36 @@ base64 -i firebase.json | gh secret set FIREBASE_SERVICE_ACCOUNT_BASE64
 
 Secret iOS ada di [README](../README.md#secrets).
 
+### File lain yang diabaikan git
+
+Kalau build butuh file lain yang tidak ada di git, tulis daftarnya di `app-files.txt`,
+satu path per baris. Isinya disimpan di secret `APP_FILES`, yang perlu diisi ulang setiap
+kali salah satu file berubah. Build berhenti kalau ada yang belum terisi.
+
+```sh
+grep -vE '^ *(#|$)' app-files.txt | while read -r file; do
+  jq -n --arg file "$file" --arg data "$(base64 -i "$file")" '{($file): $data}'
+done | jq -s add | gh secret set APP_FILES
+```
+
+### App yang memuat kode repo lain
+
+EurekaPlus memuat kode Master Diskon dan Jaja dari folder di sebelahnya. Untuk app seperti
+itu:
+
+1. Tulis repo dan commit lengkapnya di `companion-repos.txt`:
+
+   ```
+   masterdiskon/MasterDiskonApp 0123456789abcdef0123456789abcdef01234567
+   ```
+
+2. Pasang deploy key **baca-saja** yang berbeda di setiap repo itu.
+3. Simpan private key-nya di secret `COMPANION_DEPLOY_KEYS`, sebagai JSON
+   `{"owner/repo": "private key"}`.
+4. Teruskan secret itu ke job `check` dan `android` di `ci.yml` dan `release.yml`.
+
+Perubahan di repo pendamping baru ikut setelah commit di `companion-repos.txt` diganti.
+
 ## 5. Siapkan Firebase dan Google Play
 
 - [ ] Grup tester di Firebase App Distribution sudah ada, dan namanya sama dengan yang
@@ -120,6 +150,6 @@ sekitar 10 kali lipat, jadi pakai build iOS seperlunya.
 
 ## Memperbarui versi pipeline
 
-App memanggil versi tetap, misalnya `@v1.3.1`, jadi perubahan di repo ini tidak
+App memanggil versi tetap, misalnya `@v1.4.0`, jadi perubahan di repo ini tidak
 langsung mengenai app. Untuk memperbarui, ganti versinya di **semua** baris `uses:` pada
 `ci.yml` dan `release.yml`, lalu coba lewat branch staging dulu.

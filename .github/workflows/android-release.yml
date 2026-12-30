@@ -77,6 +77,12 @@ on:
       FIREBASE_SERVICE_ACCOUNT_BASE64:
         description: Service account for App Distribution, needed for destination firebase
         required: false
+      COMPANION_DEPLOY_KEYS:
+        description: 'JSON of "owner/repo": read-only deploy key, for the repos in companion-repos.txt'
+        required: false
+      APP_FILES:
+        description: 'JSON of "path": base64 content, for the files in app-files.txt'
+        required: false
 
 permissions:
   contents: read
@@ -121,8 +127,9 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
       # Preinstalled tools fill most of the runner's disk. A React Native build can
-      # need more than what is left, above all a production build with several CPU types, and a full disk kills
-      # the runner without a readable error. None of these tools are used here.
+      # need more than what is left, above all a production build with several CPU
+      # types, and a full disk kills the runner without a readable error. None of
+      # these tools are used here.
       - name: Free disk space for the build
         run: |
           df -h / | tail -1
@@ -265,6 +272,59 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           package-manager-cache: false
+
+      # An app that embeds other repos lists them in companion-repos.txt, one
+      # "owner/repo commit" per line. They land next to this repo, as on a laptop.
+      - name: Fetch companion repos
+        run: |
+          [ -f companion-repos.txt ] || exit 0
+          umask 077
+          key="$RUNNER_TEMP/companion.key"
+          hosts="$RUNNER_TEMP/companion.hosts"
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$hosts"
+          while read -r repo commit; do
+            if [[ ! "$repo $commit" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\ [0-9a-f]{40}$ ]]; then
+              echo "::error file=companion-repos.txt::Each line must be: owner/repo and a full commit."
+              exit 1
+            fi
+            if ! jq -er --arg repo "$repo" '.[$repo]' <<< "$COMPANION_DEPLOY_KEYS" > "$key" 2> /dev/null; then
+              echo "::error::Secret COMPANION_DEPLOY_KEYS has no key for $repo."
+              exit 1
+            fi
+            folder="$GITHUB_WORKSPACE/../${repo##*/}"
+            git init -q "$folder"
+            git -C "$folder" fetch -q --depth 1 "git@github.com:$repo.git" "$commit" < /dev/null
+            git -C "$folder" checkout -q FETCH_HEAD
+            rm "$key"
+            echo "$repo at $commit"
+          done < <(grep -vE '^[[:space:]]*(#|$)' companion-repos.txt)
+        env:
+          COMPANION_DEPLOY_KEYS: ${{ secrets.COMPANION_DEPLOY_KEYS }}
+
+      # A step of its own: install scripts must not see the deploy keys.
+      - name: Install companion dependencies
+        run: |
+          [ -f companion-repos.txt ] || exit 0
+          while read -r repo _; do
+            (cd "$GITHUB_WORKSPACE/../${repo##*/}" && npm ci --no-audit --no-fund < /dev/null)
+          done < <(grep -vE '^[[:space:]]*(#|$)' companion-repos.txt)
+
+      # Files git ignores but the build needs, listed in app-files.txt.
+      - name: Write app files
+        run: |
+          [ -f app-files.txt ] || exit 0
+          umask 077
+          while read -r file; do
+            mkdir -p "$(dirname "$file")"
+            jq -er --arg file "$file" '.[$file] // empty' <<< "$APP_FILES" 2> /dev/null | base64 --decode > "$file" || true
+            if [ ! -s "$file" ]; then
+              echo "::error::$file is missing from secret APP_FILES."
+              exit 1
+            fi
+          done < <(grep -vE '^[[:space:]]*(#|$)' app-files.txt)
+        env:
+          APP_FILES: ${{ secrets.APP_FILES }}
 
       - name: Install dependencies
         run: bash -euo pipefail -c "$COMMAND"

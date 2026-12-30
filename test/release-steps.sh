@@ -57,6 +57,23 @@ expect fail 'play key: empty'                       SERVICE_ACCOUNT_BASE64=
 expect fail 'play key: no private key'              SERVICE_ACCOUNT_BASE64="$(printf '{"client_email":"a@b"}' | base64)"
 grep -q 'not a valid service account' "$work/out"
 
+step android-release 'Write app files'
+expect ok   'app files: none listed'                APP_FILES=
+printf '# note\nconf/a.json\n../peer/.env\n' > app-files.txt
+expect fail 'app files: secret empty'               APP_FILES=
+expect fail 'app files: one missing'                APP_FILES='{"conf/a.json":"e30="}'
+expect ok   'app files: complete'                   APP_FILES='{"conf/a.json":"e30=","../peer/.env":"QT0x"}'
+[ "$(cat conf/a.json ../peer/.env)" = '{}A=1' ]
+
+step android-release 'Fetch companion repos'
+expect ok   'companions: none listed'               COMPANION_DEPLOY_KEYS= GITHUB_WORKSPACE="$PWD"
+echo 'some/repo main' > companion-repos.txt
+expect fail 'companions: branch instead of commit'  COMPANION_DEPLOY_KEYS='{"some/repo":"k"}' GITHUB_WORKSPACE="$PWD"
+echo "some/repo $main" > companion-repos.txt
+expect fail 'companions: no key'                    COMPANION_DEPLOY_KEYS='{}' GITHUB_WORKSPACE="$PWD"
+grep -q 'no key for some/repo' "$work/out"
+rm companion-repos.txt app-files.txt
+
 step android-release 'Check the destination'
 expect ok   'destination: firebase'                 DESTINATION=firebase
 expect fail 'destination: typo'                     DESTINATION=firebse
