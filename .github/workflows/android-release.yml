@@ -317,7 +317,8 @@ jobs:
           umask 077
           while read -r file; do
             mkdir -p "$(dirname "$file")"
-            jq -er --arg file "$file" '.[$file] // empty' <<< "$APP_FILES" 2> /dev/null | base64 --decode > "$file" || true
+            content=$(jq -r --arg name "$file" '.[$name] // empty' <<< "$APP_FILES" 2> /dev/null) || content=
+            base64 --decode <<< "$content" > "$file"
             if [ ! -s "$file" ]; then
               echo "::error::$file is missing from secret APP_FILES."
               exit 1
